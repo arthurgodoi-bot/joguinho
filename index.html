@@ -1,0 +1,552 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>NEON SURVIVOR 3D</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      overflow: hidden; background: #050510; color: #fff;
+      font-family: Arial, Helvetica, sans-serif; user-select: none;
+    }
+    canvas { display: block; position: fixed; inset: 0; }
+    .screen {
+      position: fixed; inset: 0; z-index: 5; display: flex;
+      align-items: center; justify-content: center; flex-direction: column;
+      padding: 24px; text-align: center; background: rgba(5,5,16,.78);
+    }
+    .hidden { display: none !important; }
+    h1 {
+      color: #00f7ff; font-size: clamp(40px, 9vw, 78px);
+      letter-spacing: 5px; line-height: .95; margin-bottom: 18px;
+      text-shadow: 0 0 15px #00f7ff, 0 0 42px #006aff;
+    }
+    p { color: #c3d0ee; line-height: 1.6; margin: 6px 0; }
+    button {
+      border: 0; border-radius: 12px; padding: 15px 36px; margin-top: 24px;
+      color: white; font-size: 17px; font-weight: 800; cursor: pointer;
+      background: linear-gradient(90deg, #00c8ff, #7b2cff);
+      box-shadow: 0 0 25px #0077ff66; transition: transform .2s;
+    }
+    button:hover { transform: scale(1.06); }
+    #hud {
+      position: fixed; z-index: 3; top: 18px; left: 20px; right: 20px;
+      display: flex; justify-content: space-between; gap: 16px;
+      pointer-events: none; font-weight: 800; text-shadow: 0 0 10px #00d9ff;
+    }
+    .hud-panel { min-width: 125px; }
+    #boostWrap { width: 150px; height: 8px; margin-top: 7px; border-radius: 8px; background: #ffffff2b; overflow: hidden; }
+    #boostBar { height: 100%; width: 100%; background: linear-gradient(90deg,#00eaff,#8c4dff); box-shadow: 0 0 12px #00eaff; }
+    #boostLabel { font-size: 11px; letter-spacing: 1px; color: #a9eaff; margin-top: 4px; }
+    #mobileControls {
+      display: none; position: fixed; z-index: 4; bottom: 22px; left: 0; right: 0;
+      justify-content: space-between; align-items: center; padding: 0 22px;
+    }
+    .control {
+      width: 68px; height: 68px; display: grid; place-items: center;
+      border-radius: 50%; color: white; font-size: 27px;
+      background: #00bfff33; border: 2px solid #00eaff; touch-action: none;
+      box-shadow: 0 0 18px #00dfff44;
+    }
+    .control.boost { width: 82px; height: 82px; font-size: 14px; font-weight: 900; border-color: #b26cff; background: #8a32ff44; }
+    @media (pointer: coarse) { #mobileControls { display: flex; } }
+  </style>
+</head>
+<body>
+  <div id="hud" class="hidden">
+    <div class="hud-panel">⭐ PONTOS: <span id="score">0</span></div>
+    <div class="hud-panel" style="text-align:right">🏆 RECORDE: <span id="best">0</span>
+      <div id="boostWrap"><div id="boostBar"></div></div>
+      <div id="boostLabel">BOOST: PRONTO (ESPAÇO)</div>
+    </div>
+  </div>
+
+  <div id="menu" class="screen">
+    <h1>NEON<br>SURVIVOR 3D</h1>
+    <p>🚀 Atravesse um universo 3D cheio de planetas, asteroides e velocidade!</p>
+    <p>Use <b>← →</b> ou <b>A / D</b> para pilotar.</p>
+    <p>Segure <b>ESPAÇO</b> para ativar o boost e acelerar sua nave.</p>
+    <p>Veja planetas gigantes passando ao fundo e sinta a aceleração da nave.</p>
+    <button id="startBtn">JOGAR AGORA</button>
+  </div>
+
+  <div id="gameover" class="screen hidden">
+    <h1>GAME OVER</h1>
+    <p>Você colidiu com um obstáculo!</p>
+    <p>Pontuação: <b id="finalScore">0</b></p>
+    <p>Recorde: <b id="finalBest">0</b></p>
+    <button id="restartBtn">JOGAR NOVAMENTE</button>
+  </div>
+
+  <div id="mobileControls">
+    <div class="control" id="left">◀</div>
+    <div class="control boost" id="boost">BOOST</div>
+    <div class="control" id="right">▶</div>
+  </div>
+
+  <script type="module">
+    import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js';
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x050510);
+    scene.fog = new THREE.Fog(0x050510, 28, 115);
+
+    const camera = new THREE.PerspectiveCamera(62, innerWidth / innerHeight, 0.1, 180);
+    camera.position.set(0, 8, 13);
+    camera.lookAt(0, 0, -25);
+    const baseFov = camera.fov;
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+    renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+    renderer.setSize(innerWidth, innerHeight);
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.25;
+    document.body.prepend(renderer.domElement);
+
+    scene.add(new THREE.HemisphereLight(0x8edfff, 0x160b30, 1.8));
+    const keyLight = new THREE.PointLight(0x00cfff, 35, 70);
+    keyLight.position.set(0, 12, 5);
+    scene.add(keyLight);
+    const purpleLight = new THREE.PointLight(0x8b32ff, 28, 65);
+    purpleLight.position.set(-12, 5, -35);
+    scene.add(purpleLight);
+
+    // Pista e linhas de referência
+    const track = new THREE.Mesh(
+      new THREE.PlaneGeometry(34, 150),
+      new THREE.MeshStandardMaterial({ color: 0x090d24, metalness: .45, roughness: .72 })
+    );
+    track.rotation.x = -Math.PI / 2;
+    track.position.set(0, -1.25, -52);
+    scene.add(track);
+
+    const grid = new THREE.GridHelper(34, 34, 0x00bfe9, 0x18234c);
+    grid.position.set(0, -1.22, -35);
+    grid.scale.set(1, 1, 3);
+    scene.add(grid);
+
+    const edgeMat = new THREE.MeshBasicMaterial({ color: 0x00dfff });
+    for (const x of [-8.5, 8.5]) {
+      const rail = new THREE.Mesh(new THREE.BoxGeometry(.08, .08, 150), edgeMat);
+      rail.position.set(x, -.9, -52);
+      scene.add(rail);
+    }
+
+    // Campo de estrelas em 3D
+    const starCount = 650;
+    const starPositions = new Float32Array(starCount * 3);
+    for (let i = 0; i < starCount; i++) {
+      starPositions[i*3] = (Math.random() - .5) * 100;
+      starPositions[i*3+1] = Math.random() * 42 - 2;
+      starPositions[i*3+2] = -Math.random() * 130;
+    }
+    const starGeo = new THREE.BufferGeometry();
+    starGeo.setAttribute('position', new THREE.BufferAttribute(starPositions, 3));
+    const stars = new THREE.Points(starGeo, new THREE.PointsMaterial({
+      color: 0x9cecff, size: .16, transparent: true, opacity: .85
+    }));
+    scene.add(stars);
+
+    // Planetas distantes com atmosfera e anéis, cruzando o cenário em profundidade
+    const planets = [];
+    function createPlanet() {
+      const group = new THREE.Group();
+      const palette = [
+        { color: 0x3156a8, glow: 0x397dff },
+        { color: 0x9b543c, glow: 0xff8a52 },
+        { color: 0x5c3b91, glow: 0xb46cff },
+        { color: 0x3d8b83, glow: 0x52ffe0 }
+      ];
+      const pick = palette[Math.floor(Math.random() * palette.length)];
+      const radius = 3.2 + Math.random() * 4.5;
+      const planet = new THREE.Mesh(
+        new THREE.SphereGeometry(radius, 32, 24),
+        new THREE.MeshStandardMaterial({ color: pick.color, roughness: .92, metalness: .05 })
+      );
+      group.add(planet);
+
+      const atmosphere = new THREE.Mesh(
+        new THREE.SphereGeometry(radius * 1.075, 32, 24),
+        new THREE.MeshBasicMaterial({ color: pick.glow, transparent: true, opacity: .13, side: THREE.BackSide })
+      );
+      group.add(atmosphere);
+
+      if (Math.random() > .38) {
+        const ring = new THREE.Mesh(
+          new THREE.RingGeometry(radius * 1.25, radius * 1.85, 64),
+          new THREE.MeshBasicMaterial({ color: pick.glow, transparent: true, opacity: .48, side: THREE.DoubleSide })
+        );
+        ring.rotation.x = Math.PI / 2.35;
+        ring.rotation.y = .22;
+        group.add(ring);
+      }
+
+      group.position.set((Math.random() < .5 ? -1 : 1) * (17 + Math.random() * 19),
+        -1 + Math.random() * 17, -95 - Math.random() * 75);
+      group.userData = { drift: .8 + Math.random() * 1.3, spin: (Math.random() - .5) * .18 };
+      scene.add(group);
+      planets.push(group);
+    }
+    for (let i = 0; i < 5; i++) createPlanet();
+
+    // Filetes luminosos laterais: reforçam a sensação de velocidade
+    const speedLines = [];
+    const speedLineMat = new THREE.MeshBasicMaterial({ color: 0x35dfff, transparent: true, opacity: .48 });
+    for (let i = 0; i < 34; i++) {
+      const line = new THREE.Mesh(new THREE.BoxGeometry(.025, .025, 2 + Math.random() * 5), speedLineMat.clone());
+      line.position.set((Math.random() - .5) * 34, Math.random() * 13 - 1, -Math.random() * 110);
+      scene.add(line);
+      speedLines.push(line);
+    }
+
+    // Nave do jogador
+    const player = new THREE.Group();
+    const hullMat = new THREE.MeshStandardMaterial({
+      color: 0x00dff5, emissive: 0x005c85, emissiveIntensity: 1.7,
+      metalness: .7, roughness: .22
+    });
+    const hull = new THREE.Mesh(new THREE.ConeGeometry(.85, 2.7, 4), hullMat);
+    hull.rotation.x = Math.PI / 2;
+    player.add(hull);
+
+    const cockpit = new THREE.Mesh(
+      new THREE.SphereGeometry(.34, 16, 12),
+      new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0x00bfff, emissiveIntensity: 2 })
+    );
+    cockpit.position.set(0, .25, -.12);
+    cockpit.scale.set(.75, .7, 1.4);
+    player.add(cockpit);
+
+    const wingMat = new THREE.MeshStandardMaterial({ color: 0x643cff, emissive: 0x29106f, emissiveIntensity: 1.2, metalness: .5 });
+    for (const side of [-1, 1]) {
+      const wing = new THREE.Mesh(new THREE.BoxGeometry(1.25, .12, .75), wingMat);
+      wing.position.set(side * .82, -.08, .35);
+      wing.rotation.z = side * -.15;
+      player.add(wing);
+    }
+    const engineMat = new THREE.MeshBasicMaterial({ color: 0xff6a00 });
+    const flame = new THREE.Mesh(new THREE.ConeGeometry(.27, 1.25, 12), engineMat);
+    flame.rotation.x = -Math.PI / 2;
+    flame.position.z = 1.65;
+    player.add(flame);
+    // Silhueta maior e mais agressiva: fuselagem, asas varridas e motores laterais
+    const sweptWingShape = new THREE.Shape();
+    sweptWingShape.moveTo(0, 0);
+    sweptWingShape.lineTo(2.25, .15);
+    sweptWingShape.lineTo(1.05, .72);
+    sweptWingShape.lineTo(.35, .55);
+    sweptWingShape.lineTo(0, 0);
+    const sweptWingGeo = new THREE.ShapeGeometry(sweptWingShape);
+    for (const side of [-1, 1]) {
+      const wingMesh = new THREE.Mesh(sweptWingGeo, new THREE.MeshStandardMaterial({
+        color: 0x173e83, emissive: 0x063b85, emissiveIntensity: 1.5,
+        metalness: .72, roughness: .25, side: THREE.DoubleSide
+      }));
+      wingMesh.position.set(side * .12, -.12, .35);
+      wingMesh.rotation.x = Math.PI / 2;
+      wingMesh.scale.set(side, 1, 1);
+      player.add(wingMesh);
+
+      const pod = new THREE.Mesh(new THREE.CylinderGeometry(.19, .29, 1.65, 12),
+        new THREE.MeshStandardMaterial({ color: 0x263b70, emissive: 0x006caa, emissiveIntensity: 1.2, metalness: .8 }));
+      pod.rotation.x = Math.PI / 2;
+      pod.position.set(side * 1.55, -.02, .45);
+      player.add(pod);
+
+      const podGlow = new THREE.Mesh(new THREE.SphereGeometry(.22, 12, 10),
+        new THREE.MeshBasicMaterial({ color: 0x00eaff }));
+      podGlow.position.set(side * 1.55, -.02, 1.28);
+      player.add(podGlow);
+    }
+
+    const dorsalFin = new THREE.Mesh(new THREE.ConeGeometry(.32, 1.15, 4),
+      new THREE.MeshStandardMaterial({ color: 0x8a42ff, emissive: 0x4b16bb, emissiveIntensity: 1.7, metalness: .5 }));
+    dorsalFin.position.set(0, .48, .48);
+    dorsalFin.rotation.x = Math.PI / 2;
+    player.add(dorsalFin);
+
+    player.scale.setScalar(1.32);
+    player.position.set(0, 0, 0);
+    scene.add(player);
+
+    // Aura visual do boost
+    const boostAura = new THREE.Mesh(
+      new THREE.SphereGeometry(1.25, 18, 14),
+      new THREE.MeshBasicMaterial({ color: 0x00dfff, transparent: true, opacity: .13, wireframe: true })
+    );
+    boostAura.visible = false;
+    player.add(boostAura);
+
+    const obstacleGroup = new THREE.Group();
+    scene.add(obstacleGroup);
+    const obstacles = [];
+    const particles = [];
+    const clock = new THREE.Clock();
+
+    let state = 'menu';
+    let score = 0;
+    let best = Number(localStorage.getItem('neonBest3D')) || 0;
+    let frame = 0;
+    let difficulty = 1;
+    let playerX = 0;
+    let boostEnergy = 100;
+    let boosting = false;
+    let boostLock = false;
+    const keys = {};
+    let movingLeft = false, movingRight = false, mobileBoost = false;
+
+    const $ = id => document.getElementById(id);
+    $('best').textContent = best;
+
+    function makeObstacle(type) {
+      const group = new THREE.Group();
+      let mesh, radius, color;
+      if (type === 'meteor') {
+        radius = .85 + Math.random() * .55; color = 0xff5738;
+        mesh = new THREE.Mesh(new THREE.DodecahedronGeometry(radius, 1),
+          new THREE.MeshStandardMaterial({ color: 0x87352f, emissive: 0x4d100b, emissiveIntensity: .65, roughness: .9, flatShading: true }));
+        // Crateres
+        for (let i = 0; i < 3; i++) {
+          const crater = new THREE.Mesh(new THREE.SphereGeometry(radius*.17, 8, 6),
+            new THREE.MeshStandardMaterial({ color: 0x351c2b, roughness: 1 }));
+          crater.position.set((Math.random()-.5)*radius, (Math.random()-.5)*radius, radius*.75);
+          mesh.add(crater);
+        }
+      } else if (type === 'mine') {
+        radius = 1.05; color = 0xff2b9a;
+        mesh = new THREE.Mesh(new THREE.IcosahedronGeometry(.8, 1),
+          new THREE.MeshStandardMaterial({ color: 0x8f145f, emissive: 0xff087d, emissiveIntensity: 1.2, metalness: .7, roughness: .25 }));
+        for (let i = 0; i < 8; i++) {
+          const spike = new THREE.Mesh(new THREE.ConeGeometry(.16, .65, 6),
+            new THREE.MeshStandardMaterial({ color: 0xff4ca8, emissive: 0x8a003d, emissiveIntensity: 1 }));
+          const a = i / 8 * Math.PI * 2;
+          spike.position.set(Math.cos(a)*.85, Math.sin(a)*.85, 0);
+          spike.rotation.z = a - Math.PI/2;
+          mesh.add(spike);
+        }
+      } else if (type === 'crystal') {
+        radius = .95; color = 0xb45cff;
+        mesh = new THREE.Mesh(new THREE.OctahedronGeometry(.95, 0),
+          new THREE.MeshStandardMaterial({ color: 0x8d4cff, emissive: 0x541dff, emissiveIntensity: 1.5, metalness: .4, roughness: .18 }));
+      } else {
+        radius = 1.15; color = 0xffb52e;
+        mesh = new THREE.Mesh(new THREE.BoxGeometry(3.2, 2.1, .8),
+          new THREE.MeshStandardMaterial({ color: 0x9b4a12, emissive: 0x9b3500, emissiveIntensity: .85, metalness: .55, roughness: .35 }));
+        const stripe = new THREE.Mesh(new THREE.BoxGeometry(3.25, .18, .84),
+          new THREE.MeshBasicMaterial({ color: 0xffdf67 }));
+        mesh.add(stripe);
+      }
+      group.add(mesh);
+      group.userData = { type, radius, color, spin: (Math.random()-.5)*2.5 };
+      group.position.set((Math.random()*2-1)*7.1, type === 'barrier' ? -.05 : (Math.random()-.5)*.55, -92);
+      obstacleGroup.add(group);
+      obstacles.push(group);
+    }
+
+    function spawnObstacle() {
+      const roll = Math.random();
+      const type = roll < .43 ? 'meteor' : roll < .66 ? 'mine' : roll < .84 ? 'crystal' : 'barrier';
+      makeObstacle(type);
+    }
+
+    function burst(position, color = 0x00eaff, count = 24) {
+      for (let i = 0; i < count; i++) {
+        const dot = new THREE.Mesh(new THREE.SphereGeometry(.045 + Math.random()*.06, 6, 6),
+          new THREE.MeshBasicMaterial({ color, transparent: true }));
+        dot.position.copy(position);
+        dot.userData.velocity = new THREE.Vector3((Math.random()-.5)*.32, (Math.random()-.5)*.32, (Math.random()-.5)*.32);
+        dot.userData.life = .45 + Math.random()*.55;
+        scene.add(dot);
+        particles.push(dot);
+      }
+    }
+
+    function updateHUD() {
+      $('score').textContent = score;
+      $('best').textContent = best;
+      $('boostBar').style.width = `${boostEnergy}%`;
+      $('boostLabel').textContent = boosting ? 'BOOST ATIVADO!' : boostEnergy >= 99 ? 'BOOST: PRONTO (ESPAÇO)' : 'RECARREGANDO...';
+    }
+
+    function startGame() {
+      score = 0; frame = 0; difficulty = 1; boostEnergy = 100;
+      boosting = false; boostLock = false; playerX = 0;
+      for (const o of obstacles) obstacleGroup.remove(o);
+      obstacles.length = 0;
+      for (const p of particles) scene.remove(p);
+      particles.length = 0;
+      player.position.set(0, 0, 0);
+      player.rotation.set(0, 0, 0);
+      $('menu').classList.add('hidden');
+      $('gameover').classList.add('hidden');
+      $('hud').classList.remove('hidden');
+      state = 'playing';
+      updateHUD();
+    }
+
+    function endGame() {
+      if (state !== 'playing') return;
+      state = 'gameover';
+      burst(player.position, 0x00eaff, 42);
+      if (score > best) {
+        best = score;
+        localStorage.setItem('neonBest3D', best);
+      }
+      $('hud').classList.add('hidden');
+      $('finalScore').textContent = score;
+      $('finalBest').textContent = best;
+      $('gameover').classList.remove('hidden');
+      $('best').textContent = best;
+    }
+
+    function updateStars(dt, speed) {
+      const attr = starGeo.attributes.position;
+      for (let i = 0; i < starCount; i++) {
+        let z = attr.getZ(i) + speed * dt * 2.2;
+        if (z > 14) z = -125;
+        attr.setZ(i, z);
+      }
+      attr.needsUpdate = true;
+    }
+
+    function update(dt) {
+      if (state !== 'playing') return;
+      frame++;
+      score += Math.max(1, Math.round(dt * 60 * (boosting ? 1.5 : 1)));
+      difficulty = 1 + score / 1800;
+
+      const wantsBoost = (keys[' '] || mobileBoost) && boostEnergy > 0;
+      boosting = wantsBoost;
+      if (boosting) boostEnergy = Math.max(0, boostEnergy - 34 * dt);
+      else boostEnergy = Math.min(100, boostEnergy + 17 * dt);
+      boostAura.visible = boosting;
+      flame.scale.set(1, boosting ? 1.8 : 1, boosting ? 1.55 : 1);
+      flame.material.color.setHex(boosting ? 0x6efcff : 0xff6a00);
+
+      const move = (keys.ArrowLeft || keys.a || keys.A || movingLeft ? -1 : 0) +
+                   (keys.ArrowRight || keys.d || keys.D || movingRight ? 1 : 0);
+      playerX += move * (boosting ? 15 : 9.2) * dt;
+      playerX = THREE.MathUtils.clamp(playerX, -7.2, 7.2);
+      player.position.x = THREE.MathUtils.lerp(player.position.x, playerX, Math.min(1, dt*14));
+      player.rotation.z = THREE.MathUtils.lerp(player.rotation.z, -move*.28, Math.min(1, dt*8));
+      player.rotation.x = Math.sin(performance.now()*.002)*.025;
+
+      const worldSpeed = (boosting ? 42 : 22) * difficulty;
+      updateStars(dt, worldSpeed);
+
+      // Cenário passa pela nave: planetas, faixas e câmera acompanham a aceleração
+      for (const planet of planets) {
+        planet.position.z += worldSpeed * dt * .34 * planet.userData.drift;
+        planet.rotation.y += planet.userData.spin * dt;
+        planet.rotation.z += .025 * dt;
+        if (planet.position.z > 24) {
+          planet.position.z = -145 - Math.random() * 55;
+          planet.position.x = (Math.random() < .5 ? -1 : 1) * (17 + Math.random() * 19);
+          planet.position.y = -1 + Math.random() * 17;
+        }
+      }
+      for (const line of speedLines) {
+        line.position.z += worldSpeed * dt * (boosting ? 1.45 : .8);
+        if (line.position.z > 12) {
+          line.position.z = -105 - Math.random() * 30;
+          line.position.x = (Math.random() - .5) * 34;
+          line.position.y = Math.random() * 13 - 1;
+        }
+        line.material.opacity = boosting ? .9 : .3;
+        line.scale.z = boosting ? 1.9 : 1;
+      }
+
+      camera.fov = THREE.MathUtils.lerp(camera.fov, boosting ? baseFov + 13 : baseFov, Math.min(1, dt * 3));
+      camera.position.x = THREE.MathUtils.lerp(camera.position.x, player.position.x * .16, Math.min(1, dt * 2));
+      camera.position.y = THREE.MathUtils.lerp(camera.position.y, boosting ? 8.4 : 8, Math.min(1, dt * 3));
+      camera.updateProjectionMatrix();
+      if (boosting) {
+        camera.position.y += Math.sin(performance.now() * .035) * .045;
+        camera.position.x += Math.cos(performance.now() * .028) * .035;
+      }
+
+      const spawnEvery = Math.max(22, Math.floor(62 / difficulty));
+      if (frame % spawnEvery === 0) spawnObstacle();
+
+      for (let i = obstacles.length - 1; i >= 0; i--) {
+        const o = obstacles[i];
+        o.position.z += worldSpeed * dt;
+        o.rotation.x += o.userData.spin * dt * .5;
+        o.rotation.y += o.userData.spin * dt;
+        if (o.userData.type === 'crystal') o.position.y = Math.sin(performance.now()*.002 + i)*.45;
+        if (o.position.z > 3.2) {
+          obstacleGroup.remove(o);
+          obstacles.splice(i, 1);
+          continue;
+        }
+        const dx = Math.abs(o.position.x - player.position.x);
+        const dy = Math.abs(o.position.y - player.position.y);
+        const dz = Math.abs(o.position.z);
+        const hitX = o.userData.type === 'barrier' ? dx < 2.15 : dx < o.userData.radius + .82;
+        const hitY = o.userData.type === 'barrier' ? dy < 1.3 : dy < o.userData.radius + .72;
+        if (dz < (o.userData.type === 'barrier' ? .85 : o.userData.radius + .45) && hitX && hitY) {
+          if (boosting) {
+            burst(o.position, o.userData.color, 18);
+            obstacleGroup.remove(o);
+            obstacles.splice(i, 1);
+          } else {
+            endGame();
+            return;
+          }
+        }
+      }
+
+      for (let i = particles.length - 1; i >= 0; i--) {
+        const p = particles[i];
+        p.position.addScaledVector(p.userData.velocity, dt*24);
+        p.userData.life -= dt;
+        p.material.opacity = Math.max(0, p.userData.life);
+        if (p.userData.life <= 0) {
+          scene.remove(p); p.geometry.dispose(); p.material.dispose(); particles.splice(i, 1);
+        }
+      }
+      updateHUD();
+    }
+
+    function animate() {
+      requestAnimationFrame(animate);
+      const dt = Math.min(clock.getDelta(), .04);
+      update(dt);
+      if (state !== 'playing') {
+        player.rotation.y = Math.sin(performance.now()*.0008)*.12;
+        flame.scale.y = 1 + Math.sin(performance.now()*.01)*.15;
+      }
+      renderer.render(scene, camera);
+    }
+    animate();
+
+    function resize() {
+      camera.aspect = innerWidth / innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(innerWidth, innerHeight);
+      renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+    }
+    addEventListener('resize', resize);
+
+    addEventListener('keydown', e => {
+      if (['ArrowLeft','ArrowRight',' '].includes(e.key)) e.preventDefault();
+      keys[e.key] = true;
+    });
+    addEventListener('keyup', e => { keys[e.key] = false; });
+
+    function bindHold(id, down, up) {
+      const el = $(id);
+      el.addEventListener('pointerdown', e => { e.preventDefault(); down(); });
+      for (const event of ['pointerup','pointercancel','pointerleave']) el.addEventListener(event, up);
+    }
+    bindHold('left', () => movingLeft = true, () => movingLeft = false);
+    bindHold('right', () => movingRight = true, () => movingRight = false);
+    bindHold('boost', () => mobileBoost = true, () => mobileBoost = false);
+
+    $('startBtn').addEventListener('click', startGame);
+    $('restartBtn').addEventListener('click', startGame);
+  </script>
+</body>
+</html>
